@@ -64,7 +64,7 @@ function login(msg=''){
   $('#app').innerHTML=`<div class="pad"><h2>Вход</h2><input id="em" type="email" placeholder="Email" autocomplete="username"><input id="pw" type="password" placeholder="Пароль" autocomplete="current-password"><div class="err">${esc(msg)}</div><button class="btn" id="go">Войти</button></div>`;
   $('#go').onclick=async()=>{
     const{error}=await db.auth.signInWithPassword({email:$('#em').value.trim(),password:$('#pw').value});
-    error?login('Неверный email или пароль'):main();
+    error?login(error.message):main();
   };
 }
 async function main(){$('#nav').style.display='flex';await loadServices();show('day')}
