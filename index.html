@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Барбершоп: записи</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<style>
+:root{--bg:var(--tg-theme-bg-color,#fff);--tx:var(--tg-theme-text-color,#1b1b1d);--hint:var(--tg-theme-hint-color,#8a8a8e);--ac:var(--tg-theme-button-color,#8c2f39);--act:var(--tg-theme-button-text-color,#fff);--card:var(--tg-theme-secondary-bg-color,#f3f1ef);--ok:#2e8b57;--bad:#c93c3c;color-scheme:light dark}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding-bottom:calc(72px + env(safe-area-inset-bottom,0px))}
+.pad{padding:12px 14px}
+h2,h3{margin:4px 0 12px}
+input,select{width:100%;padding:11px 12px;margin:0 0 8px;border:1px solid color-mix(in srgb,var(--hint) 40%,transparent);border-radius:10px;background:var(--bg);color:var(--tx);font:inherit}
+.row{display:flex;gap:8px}.row>*{flex:1}.row .ic{flex:0 0 46px}
+.btn{width:100%;padding:13px;border:0;border-radius:10px;background:var(--ac);color:var(--act);font:inherit;font-weight:600;margin-top:4px}
+.btn.sec{background:var(--card);color:var(--tx)}.btn.del{background:none;color:var(--bad)}
+.ic{height:44px;border:0;border-radius:10px;background:var(--card);color:var(--tx);font-size:20px}
+.hint{color:var(--hint);font-size:14px}.err{color:var(--bad);font-size:14px;min-height:20px}
+.card{display:flex;gap:12px;align-items:center;padding:12px;margin-bottom:8px;background:var(--card);border-radius:12px}
+.card .t{font-weight:700;font-variant-numeric:tabular-nums;min-width:46px;text-align:center}
+.card .m{flex:1;min-width:0}.card .m a{color:var(--ac);font-size:14px}
+.bd{color:#fff;font-size:12px;padding:3px 8px;border-radius:20px;white-space:nowrap}
+.fab{position:fixed;right:16px;bottom:calc(84px + env(safe-area-inset-bottom,0px));width:56px;height:56px;border-radius:50%;border:0;background:var(--ac);color:var(--act);font-size:30px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+#nav{position:fixed;left:0;right:0;bottom:0;display:none;background:var(--bg);border-top:1px solid color-mix(in srgb,var(--hint) 30%,transparent);padding-bottom:env(safe-area-inset-bottom,0px)}
+#nav button{flex:1;padding:14px 4px;border:0;background:none;color:var(--hint);font:inherit;font-size:14px}
+#nav button.on{color:var(--ac);font-weight:700;box-shadow:inset 0 3px 0 var(--ac)}
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;z-index:5}
+.sheet{width:100%;max-height:92vh;overflow:auto;background:var(--bg);border-radius:18px 18px 0 0;padding:16px 14px calc(16px + env(safe-area-inset-bottom,0px))}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 16px}
+.tile{background:var(--card);border-radius:12px;padding:12px}.tile b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+.bar{height:8px;border-radius:4px;background:var(--ac);margin-top:4px}
+.srv{display:grid;grid-template-columns:1fr 78px 62px 40px;gap:6px;margin-bottom:6px}.srv input,.srv button{margin:0}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="nav">
+  <button data-t="day">Записи</button><button data-t="stats">Аналитика</button><button data-t="price">Прайс</button>
+</div>
+<script>
+// === Настройки: вставьте данные из Supabase (Project Settings → API) ===
+const SUPABASE_URL='https://izweefavddvimykkjcqu.supabase.co', SUPABASE_KEY='sb_publishable_Cl0r2ME1_b9afQ4NoCoF2Q_FfgZBBd4';
+
+const tg=window.Telegram?.WebApp; tg?.ready(); tg?.expand();
+const db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const money=n=>Number(n||0).toLocaleString('ru-RU')+' ₽';
+const mins=t=>{const[a,b]=t.split(':');return +a*60+ +b};
+const hm=t=>t.slice(0,5);
+const ask=(t,f)=>tg?.showConfirm?tg.showConfirm(t,ok=>ok&&f()):(confirm(t)&&f());
+const ST={booked:['Записан','#3b6fd4'],came:['Пришёл','#2e8b57'],cancelled:['Отменил','#8a8a8e'],noshow:['Не пришёл','#c93c3c']};
+const S={tab:'day',date:iso(new Date()),month:iso(new Date()).slice(0,7),services:[],q:'',appts:[]};
+
+async function start(){
+  const{data:{session}}=await db.auth.getSession();
+  session?main():login();
+}
+function login(msg=''){
+  $('#nav').style.display='none';
+  $('#app').innerHTML=`<div class="pad"><h2>Вход</h2><input id="em" type="email" placeholder="Email" autocomplete="username"><input id="pw" type="password" placeholder="Пароль" autocomplete="current-password"><div class="err">${esc(msg)}</div><button class="btn" id="go">Войти</button></div>`;
+  $('#go').onclick=async()=>{
+    const{error}=await db.auth.signInWithPassword({email:$('#em').value.trim(),password:$('#pw').value});
+    error?login('Неверный email или пароль'):main();
+  };
+}
+async function main(){$('#nav').style.display='flex';await loadServices();show('day')}
+async function loadServices(){const{data}=await db.from('services').select('*').order('name');S.services=data||[]}
+function show(t){
+  S.tab=t;
+  document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+  ({day:renderDay,stats:renderStats,price:renderPrice})[t]();
+}
+document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>show(b.dataset.t));
+
+/* ---------- Записи ---------- */
+const shift=n=>{const d=new Date(S.date+'T12:00');d.setDate(d.getDate()+n);S.date=iso(d);renderDay()};
+function renderDay(){
+  $('#app').innerHTML=`<div class="pad"><div class="row"><button class="ic" id="pv">‹</button><input type="date" id="dt" value="${S.date}"><button class="ic" id="nx">›</button></div><input id="q" type="search" placeholder="Поиск по имени или телефону" value="${esc(S.q)}"><div id="list"><p class="hint">Загрузка…</p></div></div><button class="fab" id="add" aria-label="Новая запись">+</button>`;
+  $('#pv').onclick=()=>shift(-1);$('#nx').onclick=()=>shift(1);
+  $('#dt').onchange=e=>{S.date=e.target.value||S.date;renderDay()};
+  let tm;$('#q').oninput=e=>{S.q=e.target.value;clearTimeout(tm);tm=setTimeout(loadList,300)};
+  $('#add').onclick=()=>openForm();
+  loadList();
+}
+const searching=()=>S.q.trim().length>=2;
+async function loadList(){
+  let r;
+  if(searching()){
+    const q=S.q.trim().replace(/[,()%*]/g,'');
+    r=await db.from('appointments').select('*').or(`name.ilike.%${q}%,phone.ilike.%${q}%`).order('date',{ascending:false}).order('time',{ascending:false}).limit(50);
+  }else r=await db.from('appointments').select('*').eq('date',S.date).order('time');
+  S.appts=r.data||[];
+  const el=$('#list');if(!el)return;
+  el.innerHTML=r.error?`<p class="err">Ошибка: ${esc(r.error.message)}</p>`:S.appts.length?S.appts.map(card).join(''):`<p class="hint">${searching()?'Ничего не найдено':'На этот день записей нет. Нажмите «+», чтобы добавить.'}</p>`;
+  el.querySelectorAll('.card').forEach(c=>c.onclick=()=>openForm(S.appts.find(a=>a.id==c.dataset.id)));
+}
+function card(a){
+  const[l,c]=ST[a.status]||ST.booked;
+  const d=searching()?a.date.split('-').reverse().slice(0,2).join('.')+'<br>':'';
+  return `<div class="card" data-id="${a.id}"><div class="t">${d}${hm(a.time)}</div><div class="m"><b>${esc(a.name)}</b><div class="hint">${esc(a.service)}, ${money(a.price)}</div><a href="tel:${esc(a.phone)}" onclick="event.stopPropagation()">${esc(a.phone)}</a></div><span class="bd" style="background:${c}">${l}</span></div>`;
+}
+
+/* ---------- Форма записи ---------- */
+function openForm(a){
+  const isNew=!a;
+  a=a||{date:S.date,time:'12:00',service:'',price:0,duration:60,name:'',phone:'',status:'booked',note:''};
+  const m=document.createElement('div');m.className='ov';
+  m.innerHTML=`<div class="sheet"><h3>${isNew?'Новая запись':'Запись'}</h3>
+  <div class="row"><input type="date" id="fd" value="${a.date}"><input type="time" id="ft" value="${hm(a.time)}"></div>
+  <input id="fsn" list="sl" placeholder="Услуга" value="${esc(a.service)}"><datalist id="sl">${S.services.map(s=>`<option value="${esc(s.name)}">`).join('')}</datalist>
+  <div class="row"><input id="fp" type="number" inputmode="numeric" placeholder="Цена, ₽" value="${a.price||''}"><input id="fdu" type="number" inputmode="numeric" placeholder="Минут" value="${a.duration}"></div>
+  <input id="fn" placeholder="Имя клиента" value="${esc(a.name)}">
+  <input id="fph" type="tel" placeholder="Телефон" value="${esc(a.phone)}">
+  <select id="fst">${Object.entries(ST).map(([k,v])=>`<option value="${k}" ${k===a.status?'selected':''}>${v[0]}</option>`).join('')}</select>
+  <input id="fnote" placeholder="Комментарий" value="${esc(a.note)}">
+  <div class="err" id="fe"></div>
+  <button class="btn" id="sv">Сохранить</button><button class="btn sec" id="cl">Закрыть</button>${isNew?'':'<button class="btn del" id="dl">Удалить запись</button>'}</div>`;
+  document.body.appendChild(m);
+  const v=id=>m.querySelector('#'+id).value, err=t=>m.querySelector('#fe').textContent=t;
+  let warned=false;
+  m.addEventListener('input',e=>{
+    if(e.target.id==='fsn'){const s=S.services.find(x=>x.name===e.target.value);if(s){m.querySelector('#fp').value=s.price;m.querySelector('#fdu').value=s.duration}}
+    if(warned){warned=false;m.querySelector('#sv').textContent='Сохранить';err('')}
+  });
+  m.querySelector('#cl').onclick=()=>m.remove();
+  m.onclick=e=>{if(e.target===m)m.remove()};
+  if(!isNew)m.querySelector('#dl').onclick=()=>ask('Удалить запись?',async()=>{await db.from('appointments').delete().eq('id',a.id);m.remove();refresh()});
+  m.querySelector('#sv').onclick=async()=>{
+    const r={date:v('fd'),time:v('ft'),service:v('fsn').trim(),price:+v('fp')||0,duration:+v('fdu')||60,name:v('fn').trim(),phone:v('fph').trim(),status:v('fst'),note:v('fnote').trim()};
+    if(!r.date||!r.time||!r.service||!r.name||!r.phone)return err('Заполните дату, время, услугу, имя и телефон');
+    if(!warned&&['booked','came'].includes(r.status)){
+      const{data}=await db.from('appointments').select('id,time,duration,name').eq('date',r.date).in('status',['booked','came']);
+      const s=mins(r.time),e=s+r.duration;
+      const c=(data||[]).find(o=>o.id!==a.id&&s<mins(o.time)+o.duration&&e>mins(o.time));
+      if(c){warned=true;m.querySelector('#sv').textContent='Сохранить всё равно';return err(`Это время занято: ${hm(c.time)}, ${c.name}`)}
+    }
+    const{error}=await(isNew?db.from('appointments').insert(r):db.from('appointments').update(r).eq('id',a.id));
+    if(error)return err('Не удалось сохранить: '+error.message);
+    m.remove();S.date=r.date;S.q='';refresh();
+  };
+}
+const refresh=()=>S.tab==='day'&&renderDay();
+
+/* ---------- Аналитика ---------- */
+async function renderStats(){
+  $('#app').innerHTML=`<div class="pad"><input type="month" id="mo" value="${S.month}"><div id="st"><p class="hint">Загрузка…</p></div></div>`;
+  $('#mo').onchange=e=>{S.month=e.target.value||S.month;renderStats()};
+  const[y,mo]=S.month.split('-').map(Number);
+  const{data,error}=await db.from('appointments').select('*').gte('date',`${S.month}-01`).lte('date',iso(new Date(y,mo,0)));
+  const el=$('#st');if(!el)return;
+  if(error)return el.innerHTML=`<p class="err">Ошибка: ${esc(error.message)}</p>`;
+  const rows=data||[],came=rows.filter(r=>r.status==='came'),lost=rows.filter(r=>r.status==='cancelled'||r.status==='noshow'),soon=rows.filter(r=>r.status==='booked');
+  const sum=a=>a.reduce((s,r)=>s+r.price,0),rev=sum(came);
+  const by={};came.forEach(r=>{(by[r.service]??={n:0,s:0}).n++;by[r.service].s+=r.price});
+  const top=Object.entries(by).sort((a,b)=>b[1].n-a[1].n),mx=top[0]?.[1].n||1;
+  el.innerHTML=`<div class="tiles">
+  <div class="tile"><span class="hint">Клиентов пришло</span><b>${came.length}</b></div>
+  <div class="tile"><span class="hint">Выручка</span><b>${money(rev)}</b></div>
+  <div class="tile"><span class="hint">Средний чек</span><b>${money(came.length?Math.round(rev/came.length):0)}</b></div>
+  <div class="tile"><span class="hint">Уникальных клиентов</span><b>${new Set(came.map(r=>r.phone)).size}</b></div>
+  <div class="tile"><span class="hint">Неявки и отмены</span><b>${lost.length}${rows.length?` (${Math.round(lost.length/rows.length*100)}%)`:''}</b></div>
+  <div class="tile"><span class="hint">Ещё ожидается</span><b>${money(sum(soon))}</b></div></div>
+  <h3>Услуги</h3>${top.length?top.map(([n,v])=>`<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${esc(n)}</span><span class="hint" style="text-align:right">${v.n} шт., ${money(v.s)}</span></div><div class="bar" style="width:${Math.round(v.n/mx*100)}%"></div></div>`).join(''):'<p class="hint">В этом месяце нет визитов со статусом «Пришёл». Выручка считается только по ним.</p>'}`;
+}
+
+/* ---------- Прайс ---------- */
+function renderPrice(){
+  $('#app').innerHTML=`<div class="pad"><h3>Прайс</h3><div class="hint" style="margin-bottom:8px">Услуга, цена в ₽, минуты</div>${S.services.map(s=>`<div class="srv" data-id="${s.id}"><input class="sn" value="${esc(s.name)}"><input class="sp" type="number" inputmode="numeric" value="${s.price}"><input class="sd" type="number" inputmode="numeric" value="${s.duration}"><button class="ic x" aria-label="Удалить">✕</button></div>`).join('')}<button class="btn" id="na">Добавить услугу</button><button class="btn sec" id="lo" style="margin-top:24px">Выйти</button></div>`;
+  document.querySelectorAll('.srv').forEach(r=>{
+    const id=r.dataset.id,q=c=>r.querySelector(c);
+    const save=()=>db.from('services').update({name:q('.sn').value.trim(),price:+q('.sp').value||0,duration:+q('.sd').value||60}).eq('id',id).then(loadServices);
+    r.querySelectorAll('input').forEach(i=>i.onchange=save);
+    q('.x').onclick=()=>ask('Удалить услугу? Прошлые записи сохранятся.',async()=>{await db.from('services').delete().eq('id',id);await loadServices();renderPrice()});
+  });
+  $('#na').onclick=async()=>{await db.from('services').insert({name:'Новая услуга',price:0,duration:60});await loadServices();renderPrice()};
+  $('#lo').onclick=async()=>{await db.auth.signOut();login()};
+}
+start();
+</script>
+</body>
+</html>
